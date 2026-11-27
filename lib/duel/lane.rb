@@ -183,8 +183,10 @@ module Duel
       env = Resource.prepare(@config.prepares.fetch(:worker), File.join(@dir, label), label, version.root, env: version.env,
         ruby: version.ruby, timeout: @settings.timeout, cache: @config.cache) { |resource| keep(@resources, resource) }
       worker = WorkerProcess.new(label, version.root, @sides.fetch("candidate").root, @dir,
-        config_path: @settings.config_path, env: env, timeout: @settings.timeout, ruby: version.ruby, engine: version.engine)
+        config_path: @settings.config_path, env: env, timeout: @settings.timeout, ruby: version.ruby, engine: version.engine,
+        callgrind: @settings.callgrind)
       keep(@workers, worker)
+      check_callgrind(side, worker) if @settings.callgrind
       check_jit(side, worker, env, version.engine)
       worker
     end
@@ -207,6 +209,16 @@ module Duel
       end
       raise Failed, "the #{side}'s workers run #{worker.jit&.upcase || "no JIT"}, not #{asked} as #{variable} asks, on " \
         "#{worker.description}: #{why}"
+    end
+
+    # Fails where a worker under Callgrind (see #spawn) counts no
+    # instructions: on a Ruby or a system where Duel can't ask Callgrind
+    # for them (see Native::Callgrind).
+    def check_callgrind(side, worker)
+      return if worker.metrics.any? { |spec| spec.fetch("name") == "instructions" }
+
+      raise Failed, "the #{side}'s workers count no instructions under Callgrind on #{worker.description}: --callgrind " \
+        "counts CRuby's, on Linux on x86-64"
     end
 
     # Fails if a version's workers loaded a native extension that isn't a
@@ -366,7 +378,7 @@ module Duel
     def warm(name, n)
       warm_until = monotonic + @warm
       in_parallel(every_worker) do |worker|
-        2.times { worker.sample(name, n) }
+        warm_samples.times { worker.sample(name, n) }
         if @settings.warm
           worker.sample(name, n) until monotonic > warm_until
         else
@@ -374,6 +386,12 @@ module Duel
         end
       end
     end
+
+    # The samples every worker takes first, as it warms up: two, but
+    # under Callgrind (--callgrind), whose samples are one run each (see
+    # #runs_per_sample), ten: the instructions that Duel's own sampling
+    # runs fall for some six samples before they're steady.
+    def warm_samples = @settings.callgrind ? 10 : 2
 
     # A worker's warm-up ends once STEADY_WINDOWS windows of STEADY
     # seconds in a row each have a median of its samples no faster, by
@@ -437,6 +455,9 @@ module Duel
     # benchmark is.
     def judge(name, n, floors, result)
       judged = metrics.select do |spec|
+        # (Under Callgrind, CPU time is the simulator's: instructions judge.)
+        next false if @settings.callgrind && spec.fetch("name") == "cpu"
+
         floors.flatten.all? { |sample| sample.fetch("timed").key?(spec.fetch("name")) } &&
           above_floors?(floors, spec)
       end
@@ -618,13 +639,19 @@ module Duel
     # benchmark's measures are judged above (see #judge).
     def warm_up_pairs(name, n) = Array.new(WARMUP) { |i| pair(name, n, i) }
 
+    # The runs a sample is the fastest of: RUNS, but under Callgrind
+    # (--callgrind), one. The instructions it counts are the same however
+    # busy the machine is, and each run's count is a file it writes,
+    # which takes longer than the run.
+    def runs_per_sample = @settings.callgrind ? 1 : RUNS
+
     # The +index+th pair: a sample (of +n+ iterations) from a baseline
     # worker and from a candidate worker, each pair of workers in turn,
     # baseline first on even pairs. A process benchmark's sample is the
     # fastest of +n+ runs (see #measure_process), the two versions' taking
     # turns: so interference, which only ever adds time, is mostly left
     # out, and weighs on both alike.
-    def pair(name, n, index, runs: RUNS, count: false)
+    def pair(name, n, index, runs: runs_per_sample, count: false)
       k = @bases.size
       sampled(name, n, @bases.fetch(index % k), @candidates.fetch((index + (index / k)) % k), base_first: index.even?, runs:, count:)
     end
@@ -634,7 +661,7 @@ module Duel
     # paired with the candidate's +j+th in turn (each round pairs each with
     # another), baseline first alternating by worker and by round. Yields
     # each pair's workers' indexes and samples.
-    def in_round(name, n, round, runs: RUNS, count: false)
+    def in_round(name, n, round, runs: runs_per_sample, count: false)
       k = @bases.size
       k.times do |i|
         j = (i + round) % k

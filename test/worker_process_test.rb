@@ -47,7 +47,7 @@ class WorkerProcessTest < DuelTest
   # after +hello+ (nil: nothing, ever). Over a Unix socket, by default,
   # where there are any, or as +unix+ says.
   def worker_process(command = %w[sleep 30], hello: HELLO, config_path: nil, timeout: 5.0, delay: 0, ruby: RbConfig.ruby, engine: "ruby",
-    unix: nil, &serve)
+    unix: nil, callgrind: false, &serve)
     @spawned = []
     real = Duel::Spawn::STARTER.method(:started)
     spawned = @spawned
@@ -69,7 +69,7 @@ class WorkerProcessTest < DuelTest
     end
     stub(Duel::Spawn::STARTER, :started, fake) do
       Duel::WorkerProcess.new("head-1", "/base", "/candidate", @dir, config_path: config_path, env: {"E" => "1"},
-        timeout: timeout, ruby: ruby, engine: engine, **(unix.nil? ? {} : {unix: unix}))
+        timeout: timeout, ruby: ruby, engine: engine, callgrind: callgrind, **(unix.nil? ? {} : {unix: unix}))
     end.tap { |worker| @workers << worker }
   end
 
@@ -198,6 +198,19 @@ class WorkerProcessTest < DuelTest
 
     assert_equal [false, true, "zjit"], [worker.memory, worker.profiler, worker.jit]
     assert_predicate servers.first, :closed?
+  end
+
+  # Under Callgrind (--callgrind), Valgrind starts the worker, which
+  # learns where Callgrind writes what it counted (see
+  # Native::Callgrind): in the worker's directory, as its own.
+  def test_under_callgrind
+    worker_process(callgrind: true)
+    files = File.join(@dir, "head-1.callgrind")
+    env, *command = @spawned.first.first
+
+    assert_equal({"E" => "1", "DUEL_CALLGRIND" => files}, env)
+    assert_equal [*Duel::WorkerProcess::CALLGRIND, "--callgrind-out-file=#{files}", RbConfig.ruby, "-I"], command.first(8)
+    assert_equal %w[valgrind -q --tool=callgrind --instr-atstart=no --collect-atstart=no], Duel::WorkerProcess::CALLGRIND
   end
 
   def test_a_config_file

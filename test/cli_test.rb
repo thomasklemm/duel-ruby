@@ -117,6 +117,8 @@ class CLITest < DuelTest
               --ruby version-file|PATH     Each version's Ruby: the one its version file names (.ruby-version, say), or a
                                            path (default: c.ruby, or this one)
               --force                      Compare even if nothing watched changed
+              --callgrind                  Count instructions under Valgrind's Callgrind, and judge them rather than CPU time (CRuby,
+                                           Linux on x86-64): steadier, where the CPU's counters aren't, as on CI, but slower
               --config PATH                Config file (default: .duel.rb)
               --markdown PATH              Also write the report to PATH in Markdown, for a pull request comment (on GitHub
                                            Actions, it's added to the job's summary too)
@@ -146,11 +148,13 @@ class CLITest < DuelTest
 
   def test_options
     s = cli("--base", "v1", "--candidate", "c", "--filter", "push", "--jobs", "3", "--limit", "1.05",
-      "--warm", "2", "--force", "--config", "x.rb", "--processes", "4", "--timeout", "9", "--time-limit", "600", "--confidence", "0.95").parse
+      "--warm", "2", "--force", "--config", "x.rb", "--processes", "4", "--timeout", "9", "--time-limit", "600", "--confidence", "0.95",
+      "--callgrind").parse
 
-    assert_equal ["v1", nil, "c", /push/, 3, 1.05, 2.0, true, File.expand_path("x.rb"), 4, 9.0, 600.0, 0.95, []],
+    assert_equal ["v1", nil, "c", /push/, 3, 1.05, 2.0, true, File.expand_path("x.rb"), 4, 9.0, 600.0, 0.95, [], true],
       [s.base, s.base_dir, s.candidate_dir, s.filter, s.jobs, s.limit, s.warm, s.force, s.config_path, s.processes, s.timeout,
-        s.time_limit, s.confidence, s.fit]
+        s.time_limit, s.confidence, s.fit, s.callgrind]
+    refute cli.parse.callgrind, "CPU time, by default"
     assert_equal %i[jobs processes], cli.parse.fit, "as many as fit in memory, unless they're given"
   end
 

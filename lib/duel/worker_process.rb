@@ -19,6 +19,10 @@ module Duel
     STOP_WAIT = 10
     # The gems that are Duel's: Duel, and its plugins (duel-redis, say).
     DUEL_GEM = /\Aduel(-|\z)/
+    # What runs a worker under Callgrind (--callgrind), counting nothing
+    # until its counter says to (see Native::Callgrind), and writing what
+    # it counted to the files the worker reads, where its directory is.
+    CALLGRIND = %w[valgrind -q --tool=callgrind --instr-atstart=no --collect-atstart=no].freeze
 
     attr_reader :label, :benchmarks, :metrics, :memory, :profiler, :jit
 
@@ -47,8 +51,8 @@ module Duel
     # a worker (see Rubies.worker_environment), not given to the processes
     # it starts for a process benchmark (see #run): their boot is measured
     # as it is. It connects over a Unix socket, unless +unix+ is false
-    # (see Control).
-    def initialize(label, root, candidate_root, dir, config_path:, env:, timeout:, ruby:, engine:, unix: Control::UNIX)
+    # (see Control). Under Callgrind, if +callgrind+.
+    def initialize(label, root, candidate_root, dir, config_path:, env:, timeout:, ruby:, engine:, callgrind: false, unix: Control::UNIX)
       @label = label
       @timeout = timeout
       @root = root
@@ -61,7 +65,13 @@ module Duel
       # worker's connection: TruffleRuby's sockets aren't close-on-exec,
       # and one left open in another worker would keep it from ending.)
       worker_env = Rubies.worker_environment(env, engine)
-      @child = Spawn::STARTER.started(worker_env, [*Rubies.launch(ruby, engine, worker_env),
+      valgrind = [] #: Array[String]
+      if callgrind
+        files = File.join(dir, "#{label}.callgrind")
+        worker_env = worker_env.merge("DUEL_CALLGRIND" => files)
+        valgrind = [*CALLGRIND, "--callgrind-out-file=#{files}"]
+      end
+      @child = Spawn::STARTER.started(worker_env, [*valgrind, *Rubies.launch(ruby, engine, worker_env),
         *WorkerProcess.load_path(ruby).flat_map { |lib| ["-I", lib] }, "-r", "duel/worker", "-e", "Duel::Worker.main(*ARGV)", root,
         candidate_root, control, *[config_path].compact], close_others: true)
       @socket = accept(server, control)

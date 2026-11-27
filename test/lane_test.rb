@@ -62,7 +62,7 @@ class LaneTest < DuelTest
       assert(given.all? { |resource_dir, _| File.dirname(resource_dir) == dir })
       assert_equal ["base-1", File.join(tmpdir, "base"), File.join(tmpdir, "candidate"), dir,
         {config_path: "/c/.duel.rb", env: {"A" => "base-1", "B" => "1", "C" => "2"}, timeout: 7.0, ruby: RbConfig.ruby,
-         engine: "ruby"}], workers.made.assoc("base-1")
+         engine: "ruby", callgrind: false}], workers.made.assoc("base-1")
       assert_equal File.join(tmpdir, "candidate"), workers.made.assoc("head-2")[1]
       assert_equal labels, given.map(&:last).uniq.sort
       assert Dir.exist?(dir)
@@ -482,6 +482,43 @@ class LaneTest < DuelTest
       assert_equal %w[cpu high late nothing rising], timed.keys.sort, "not what either version doesn't measure"
       assert_equal "slower", timed.fetch("rising").fetch("verdict"), "1000 over at least 1"
       assert_equal [1.0, "same"], timed.fetch("nothing").values_at("median", "verdict"), "1 over at least 1"
+    end
+  end
+
+  INSTRUCTIONS = FakeWorkers::CPU.merge("name" => "instructions", "unit" => nil, "plural" => nil, "floor" => 100_000, "limit" => 1.01,
+    "size_samples" => false)
+
+  # Under Callgrind (--callgrind), CPU time is the simulator's: it sizes
+  # samples, but instructions judge, from one run a sample, after ten
+  # samples' warm-up.
+  def test_under_callgrind
+    with_fake_workers do |workers|
+      workers.metrics = [INSTRUCTIONS, FakeWorkers::CPU, FakeWorkers::ALLOCATIONS]
+      workers.benchmark("b") do |side, n, _|
+        {"timed" => {"cpu" => n * ((side == "baseline") ? 100_000 : 150_000), "instructions" => n * ((side == "baseline") ? 100_000 : 101_500)},
+         "counted" => {"allocations" => n}, "heap" => 0}
+      end
+      result, l = compare(workers, processes: 5, callgrind: true)
+
+      assert_equal %w[instructions], result.timed.keys
+      assert_equal [1.015, "slower"], result.timed.fetch("instructions").values_at("median", "verdict")
+      assert_equal [l.instance_variable_get(:@id)], [result.processes.fetch("instructions").fetch("lane")]
+      assert_equal [1, 3], samples(workers).reject { |*, count| count }.map { |_, _, runs, _| runs }.uniq.sort, "a run a sample, but sizing's"
+      assert_equal 10 + 1 + 4, samples(workers).count { |label, _, runs, count| label == "base-2" && runs == 1 && !count },
+        "ten to warm up, a warm-up pair, then four rounds"
+      assert_equal [true] * 4, workers.made.map { |*, options| options.fetch(:callgrind) }.first(4)
+    end
+  end
+
+  # A worker under Callgrind that counts no instructions (on a Ruby or a
+  # system where it can't) fails the lane.
+  def test_under_callgrind_without_instructions
+    with_fake_workers do |workers|
+      workers.benchmark("b")
+      error = assert_raises(Duel::Failed) { lane(workers, processes: 1, callgrind: true) }
+
+      assert_equal "the baseline's workers count no instructions under Callgrind on #{RUBY_DESCRIPTION}: --callgrind counts CRuby's, " \
+        "on Linux on x86-64", error.message
     end
   end
 
