@@ -33,6 +33,19 @@ class RunnerTest < DuelTest
     assert_equal %w[41.5MB 0.0MB 1024.0MB], [43_515_904, 0, 1 << 30].map { |bytes| Duel::Runner.mb(bytes) }
   end
 
+  # Under Callgrind (--callgrind), the first line says what judges.
+  def test_a_run_under_callgrind
+    with_fake_workers do |workers|
+      workers.metrics = [FakeWorkers::CPU.merge("name" => "instructions", "unit" => nil, "plural" => nil, "floor" => 0), FakeWorkers::CPU]
+      workers.benchmark("a") { |_, n, _| {"timed" => {"cpu" => n * 100_000, "instructions" => n * 100_000}, "counted" => {}, "heap" => 0} }
+      _, out, = run_duel(workers, callgrind: true)
+
+      assert_match(/, over pairs: .*, which takes 5; instructions under Callgrind, not CPU time\)$/, out.lines.first.chomp)
+      assert_includes out.lines[1], "instructions 1.000 [1.000, 1.000] same"
+      refute_includes out.lines[1], "cpu"
+    end
+  end
+
   def test_a_run
     with_fake_workers do |workers|
       workers.benchmark("a")

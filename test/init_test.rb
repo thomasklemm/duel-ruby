@@ -1224,7 +1224,7 @@ class InitTest < DuelTest
     perf, comment, push = files.values.map { |content| YAML.safe_load(content) }
 
     assert_equal ["Duel", "Duel push"], [perf, push].map { |workflow| workflow.fetch("name") }
-    inputs = %w[ruby-version version-file jit runs-on timeout-minutes working-directory gemfile submodules setup setup-after-ruby report]
+    inputs = %w[ruby-version version-file jit runs-on timeout-minutes working-directory gemfile submodules setup setup-after-ruby report callgrind]
 
     assert_equal inputs, perf.dig(true, "workflow_call", "inputs").keys
     refute perf.key?("concurrency"), "the caller's: one of its own would wait for the caller's run"
@@ -1238,8 +1238,14 @@ class InitTest < DuelTest
                "run" => %(echo "BUNDLE_GEMFILE=$(pwd -W 2> /dev/null || pwd)/$GEMFILE" >> "$GITHUB_ENV")}
     jit = {"name" => "Turn on the JIT", "if" => "inputs.jit != 'none'", "env" => {"JIT" => "${{ inputs.jit }}"}}
 
-    assert_equal [gemfile, jit], [steps[3], steps[4].except("run")]
-    assert_operator steps.index { |step| step["uses"]&.start_with?("ruby/setup-ruby") }, :>, 4
+    valgrind = {"name" => "Install Valgrind", "if" => "inputs.callgrind", "run" => "sudo apt-get update -qq && sudo apt-get install -y -qq valgrind"}
+
+    assert_equal [valgrind, gemfile, jit], [steps[3], steps[4], steps[5].except("run")]
+    assert_operator steps.index { |step| step["uses"]&.start_with?("ruby/setup-ruby") }, :>, 5
+    compare = steps.find { |step| step["name"] == "Compare" }
+
+    assert_equal ["${{ inputs.callgrind && '--callgrind' || '' }}", %(bundle exec duel $CALLGRIND --markdown "$RUNNER_TEMP/duel/duel.md")],
+      [compare.dig("env", "CALLGRIND"), compare.fetch("run")], "--callgrind, where the caller asks"
     assert_equal %w[accept-label perf-workflow marker], comment.dig(true, "workflow_call", "inputs").keys
     assert_includes comment.dig("jobs", "comment", "steps", 2, "run"), %(--marker "$MARKER"\n)
     assert_includes comment.dig("jobs", "again", "if"), "github.event.label.name == inputs.accept-label"

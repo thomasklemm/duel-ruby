@@ -61,6 +61,20 @@ class EndToEndComparingTest < DuelTest
     end
   end
 
+  # Under Callgrind (--callgrind), where Valgrind is installed, 3% more
+  # work, too little for CPU time to tell on a shared machine, fails on
+  # instructions, which judge alone.
+  def test_under_callgrind
+    skip "Valgrind, on x86-64 Linux's CRuby" unless RUBY_ENGINE == "ruby" && Duel::Platform::OS.include?("linux") &&
+      Duel::Platform::CPU == "x86_64" && system("valgrind --version", out: File::NULL, err: File::NULL)
+
+    base = project(File.join(tmpdir, "base"))
+    results, out = compare(base, project(File.join(tmpdir, "more"), work: 3090), callgrind: true, processes: 5)
+
+    assert_equal [["instructions"], "slower"], [results.first.timed.keys, results.first.timed.fetch("instructions").fetch("verdict")], out
+    assert_includes out, "REGRESSION work"
+  end
+
   def test_the_same_code_passes
     base = project(File.join(tmpdir, "base"))
     candidate = project(File.join(tmpdir, "candidate"))

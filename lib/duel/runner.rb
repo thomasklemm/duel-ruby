@@ -74,10 +74,10 @@ module Duel
   # the memory available (see Runner#fit): the defaults, but not what
   # an option set.
   Settings = Struct.new(:base, :base_dir, :candidate_dir, :filter, :jobs, :processes, :limit, :confidence, :warm, :force,
-    :config_path, :timeout, :ruby, :pushed, :target, :time_limit, :accepted, :repository, :fit) do
+    :config_path, :timeout, :ruby, :pushed, :target, :time_limit, :accepted, :repository, :fit, :callgrind) do
     # @type self: singleton(Settings)
     def self.defaults = new(filter: //, jobs: 1, processes: PROCESSES, limit: 1.02, confidence: 0.99, warm: nil, force: false,
-      timeout: TIMEOUT, time_limit: TIME_LIMIT, fit: [])
+      timeout: TIMEOUT, time_limit: TIME_LIMIT, fit: [], callgrind: false)
   end
 
   # One version as a run has it (see Runner#prepare), +name+d "baseline"
@@ -226,7 +226,8 @@ module Duel
         @benchmarks = lanes.first.benchmarks
         @out.puts "Comparing #{Runner.count(found.size, "benchmark")}, #{@settings.jobs} at a time: baseline #{@base_root} " \
           "against candidate #{File.expand_path(@settings.candidate_dir || @config.root)} (slower: a " \
-          "#{(@settings.confidence * 100).round(1)}% interval above #{@settings.limit}, #{interval_over})"
+          "#{(@settings.confidence * 100).round(1)}% interval above #{@settings.limit}, #{interval_over}" \
+          "#{"; instructions under Callgrind, not CPU time" if @settings.callgrind})"
         rubies = @rubies = lanes.first.rubies
         rubies.each { |side, ruby| @out.puts "  #{side} on #{ruby}" } if rubies.values.uniq.size > 1
         @out.puts "  with plugins #{plugins.join(", ")}" unless plugins.empty?

@@ -92,6 +92,9 @@ module Duel
     # it doesn't run.
     def check_jit: (String side, WorkerProcess worker, Hash[String, String?] env, String engine) -> void
 
+    # Fails where a worker under Callgrind counts no instructions.
+    def check_callgrind: (String side, WorkerProcess worker) -> void
+
     # Fails if a version's workers loaded a native extension that isn't a
     # build of its own.
     def check_builds: () -> void
@@ -126,6 +129,9 @@ module Duel
     def process_runs: (Array[[WorkerProcess::reply, WorkerProcess::reply]] floors) -> Integer
 
     def warm: (String name, Integer n) -> void
+
+    # The samples every worker takes first, as it warms up.
+    def warm_samples: () -> Integer
 
     # The seconds of samples whose median, no faster by STEADY_GAIN than
     # the last's, end a worker's warm-up, without --warm.
@@ -195,6 +201,9 @@ module Duel
     def warm_up_pairs: (String name, Integer n) -> Array[[WorkerProcess::reply, WorkerProcess::reply]]
 
     # The +index+th pair: [baseline's reply, candidate's].
+    # The runs a sample is the fastest of: RUNS, or one under Callgrind.
+    def runs_per_sample: () -> Integer
+
     def pair: (String name, Integer n, Integer index, ?runs: Integer, ?count: bool) -> [WorkerProcess::reply, WorkerProcess::reply]
 
     # Round +round+ of pairs by process: yields each pair's workers' indexes and replies.

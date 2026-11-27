@@ -58,6 +58,10 @@ on:
         description: A name for this call's report (yjit, say), where the workflow calls this one more than once. The Perf comment workflow comments with every call's, each under its name
         type: string
         default: ""
+      callgrind:
+        description: Whether to count instructions under Valgrind's Callgrind, installed with apt, and judge them rather than CPU time (duel --callgrind, on a Linux runner)
+        type: boolean
+        default: false
     # What Duel said, for Duel's push workflow (duel-push.yml), and the
     # caller's own jobs (a notice, say).
     outputs:
@@ -173,6 +177,11 @@ jobs:
         env:
           SETUP: ${{ inputs.setup }}
         run: eval "$SETUP"
+      # Valgrind, for Callgrind's instruction counts, where the caller asks
+      # for them.
+      - name: Install Valgrind
+        if: inputs.callgrind
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq valgrind
       # The bundle Duel and both versions' workers run in, where the caller
       # names one of its own (a Gemfile for Duel alone, say): an absolute
       # path, as the baseline's checkout is elsewhere.
@@ -307,7 +316,12 @@ jobs:
           # (On a schedule, for the last change a label accepted since the
           # last release, which Duel finds with gh.)
           GH_TOKEN: ${{ github.event_name == 'schedule' && github.token || '' }}
+<% if reusable? -%>
+          CALLGRIND: ${{ inputs.callgrind && '--callgrind' || '' }}
+        run: bundle exec duel $CALLGRIND --markdown "$RUNNER_TEMP/duel/duel.md"
+<% else -%>
         run: bundle exec duel --markdown "$RUNNER_TEMP/duel/duel.md"
+<% end -%>
       # For a pull request, what Duel said, for the Perf comment workflow,
       # which can't see this job's outputs.
       - name: Say whether to comment

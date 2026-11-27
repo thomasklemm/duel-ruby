@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `duel --callgrind` counts instructions where the CPU's counters can't
+  be read, as on GitHub's runners: every worker runs under Valgrind's
+  Callgrind, and the instructions metric reads its count. CPU time is
+  the simulator's there, so instructions judge instead, with their
+  limit of 1.01, and allocations as ever. CRuby's interpreter on Linux
+  on x86-64, with Valgrind installed. The reusable Perf workflow's `callgrind: true`
+  installs Valgrind and passes `--callgrind`.
+
 ### Fixed
 
 - On GitHub, `duel mark-passed` no longer fails with "Resource not

@@ -10,6 +10,8 @@ module Duel
     STOP_WAIT: Integer
     # The gems that are Duel's: Duel, and its plugins.
     DUEL_GEM: Regexp
+    # What runs a worker under Callgrind (--callgrind).
+    CALLGRIND: Array[String]
 
     @label: String
     @timeout: Float
@@ -60,7 +62,7 @@ module Duel
     def self.load_path: (String ruby, ?specs: Hash[String, Gem::BasicSpecification]) -> Array[String]
 
     def initialize: (String label, String root, String candidate_root, String dir, config_path: String?,
-                     env: Hash[String, String?], timeout: Float, ruby: String, engine: String, ?unix: bool) -> void
+                     env: Hash[String, String?], timeout: Float, ruby: String, engine: String, ?callgrind: bool, ?unix: bool) -> void
 
     # Sends a request, and returns the reply, or raises Failed with its
     # error.

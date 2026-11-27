@@ -20,14 +20,24 @@ module Fiddle
   # Memory Fiddle allocates, freed (by RUBY_FREE) with its Pointer.
   RUBY_FREE: Integer
 
+  TYPE_VOIDP: Integer
+  TYPE_LONG: Integer
+
   class Pointer
     def self.malloc: (Integer size, ?Integer free) -> Pointer
+
+    # The memory at +address+.
+    def initialize: (Integer address) -> void
 
     # Its address.
     def to_i: () -> Integer
 
-    # The byte at +index+, as a signed char.
+    # The byte at +index+, as a signed char, or +length+ bytes there.
     def []: (Integer index) -> Integer
+          | (Integer index, Integer length) -> String
+
+    # Writes +bytes+ at +index+, +length+ of them.
+    def []=: (Integer index, Integer length, String bytes) -> String
   end
 
   class Function

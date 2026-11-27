@@ -64,6 +64,79 @@ class NativeTest < DuelTest
     assert_nil Duel::Native::Linux.open(platform: "linux", cpu: "x86_64", syscall: missing)
   end
 
+  # A fake Valgrind for Callgrind's counter: its requests, logged, each
+  # answered as under Valgrind (or outside it), and a dump of what it
+  # counted (the next of +counts+) for each DUMP_STATS, where the files
+  # are.
+  def fake_valgrind(files, counts = [], valgrind: 1)
+    requests = []
+    dumps = 0
+    request = lambda do |number|
+      requests << number
+      File.write("#{files}.#{dumps += 1}", "events: Ir\nfn=(1) main\n0 3\ntotals: #{counts.shift}\n") if number == 0x43540000
+      (number == 0x1001) ? valgrind : 0
+    end
+    [request, requests]
+  end
+
+  def callgrind_env = {"DUEL_CALLGRIND" => File.join(tmpdir, "head-1.callgrind")}
+
+  def test_callgrind_counts_what_it_collects_between_reads
+    files = callgrind_env.fetch("DUEL_CALLGRIND")
+    request, requests = fake_valgrind(files, [1_000, 250])
+    counter = linux { Duel::Native::Callgrind.open(env: callgrind_env, request: request) }
+
+    assert_equal "process", counter.scope
+    assert_equal [0x1001, 0x43540004], requests, "under Valgrind, instrumenting from now on"
+    assert_equal [0, 1_000, 1_000, 1_250], Array.new(4) { counter.read }
+    assert_equal [0x43540002, 0x43540002, 0x43540000, 0x43540002, 0x43540002, 0x43540000], requests.drop(2),
+      "collecting on, then off and written"
+    assert_empty Dir["#{files}*"], "each file removed, once read"
+  end
+
+  def test_callgrind_unavailable
+    request, requests = fake_valgrind("unused")
+
+    assert_nil linux { Duel::Native::Callgrind.open(env: {}, request: request) }, "a worker not started under it"
+    assert_nil Duel::Native::Callgrind.open(env: callgrind_env, platform: "darwin", cpu: "x86_64", request: request)
+    assert_nil Duel::Native::Callgrind.open(env: callgrind_env, platform: "linux", cpu: "aarch64", request: request)
+    assert_empty requests
+    assert_nil linux { Duel::Native::Callgrind.open(env: callgrind_env, request: fake_valgrind("unused", valgrind: 0).first) },
+      "not under Valgrind"
+    stub(Duel::Native::Callgrind, :request, -> {}) { assert_nil linux { Duel::Native::Callgrind.open(env: callgrind_env) } }
+    missing = -> { raise Fiddle::DLError, "no such function" }
+
+    stub(Duel::Native::Callgrind, :request, missing) { assert_nil linux { Duel::Native::Callgrind.open(env: callgrind_env) } }
+  end
+
+  # Its requests, in memory of their own, as valgrind.h makes them: on
+  # x86-64 Linux, run for real, which outside Valgrind answer 0.
+  def test_callgrind_requests
+    skip "x86-64 Linux's" unless Duel::Native::FIDDLE && Duel::Platform::OS.include?("linux") && Duel::Platform::CPU == "x86_64"
+
+    request = Duel::Native::Callgrind.request
+
+    assert_equal [0, 0], [request.call(0x1001), request.call(0x43540000)]
+  end
+
+  def test_callgrind_requests_need_memory_of_their_own
+    page = Fiddle::Pointer.malloc(Duel::Native::Callgrind::PAGE, Fiddle::RUBY_FREE)
+    calls = []
+    mmap = ->(*args) { (calls << [:mmap, *args]) && page.to_i }
+    mprotect = ->(*args) { (calls << [:mprotect, *args]) && -1 }
+
+    assert_nil Duel::Native::Callgrind.request(mmap: mmap, mprotect: mprotect), "not to be run"
+    assert_equal [[:mmap, nil, 4096, 3, 0x22, -1, 0], [:mprotect, page.to_i, 4096, 5]], calls, "written, then run"
+    assert_equal Duel::Native::Callgrind::REQUEST, page[0, Duel::Native::Callgrind::REQUEST.bytesize]
+    failed = ->(*) { -1 }
+
+    assert_nil Duel::Native::Callgrind.request(mmap: failed, mprotect: ->(*) { raise "not with no memory" })
+    found = []
+    stub(Duel::Native, :function, ->(*args) { (found << args) && failed }) { Duel::Native::Callgrind.request }
+
+    assert_equal [["mmap", %i[VOIDP SIZE_T INT INT INT LONG], :LONG], ["mprotect", %i[LONG SIZE_T INT], :INT]], found
+  end
+
   # A fake proc_pid_rusage: writes +instructions+ and +resident+ into the
   # buffer where struct rusage_info_v4 has them.
   def fake_rusage(instructions, resident = 4096)
@@ -167,10 +240,12 @@ class NativeTest < DuelTest
     assert_equal 5, Duel::Native.function("strlen", [:VOIDP], :LONG).call("hello")
   end
 
-  def counter_with(linux, macos, macos_thread: nil, **options)
-    stub(Duel::Native::Linux, :open, -> { linux }) do
-      stub(Duel::Native::MacOSThread, :open, -> { macos_thread }) do
-        stub(Duel::Native::MacOS, :open, -> { macos }) { Duel::Native::Counter.open(**options) }
+  def counter_with(linux, macos, macos_thread: nil, callgrind: nil, **options)
+    stub(Duel::Native::Callgrind, :open, -> { callgrind }) do
+      stub(Duel::Native::Linux, :open, -> { linux }) do
+        stub(Duel::Native::MacOSThread, :open, -> { macos_thread }) do
+          stub(Duel::Native::MacOS, :open, -> { macos }) { Duel::Native::Counter.open(**options) }
+        end
       end
     end
   end
@@ -184,6 +259,7 @@ class NativeTest < DuelTest
   end
 
   def test_the_best_counter
+    assert_equal :callgrind, counter_with(:linux, :macos, callgrind: :callgrind, fiddle: true), "under Callgrind, its"
     assert_equal :linux, counter_with(:linux, :macos, fiddle: true), "Linux's counts the thread's"
     assert_equal :macos_thread, counter_with(nil, :macos, macos_thread: :macos_thread, fiddle: true), "and macOS's thread's"
     assert_equal :linux, counter_with(:linux, :macos, macos_thread: :macos_thread, fiddle: true)

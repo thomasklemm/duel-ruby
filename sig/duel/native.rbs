@@ -52,6 +52,51 @@ module Duel
       def read: () -> Integer
     end
 
+    # The instructions Valgrind's Callgrind runs, in a worker started
+    # under it (--callgrind), on Linux on x86-64.
+    class Callgrind < Counter
+      # Makes a client request, given its number, and returns its result.
+      type request = ^(Integer number) -> Integer
+
+      RUNNING_ON_VALGRIND: Integer
+      DUMP_STATS: Integer
+      TOGGLE_COLLECT: Integer
+      START_INSTRUMENTATION: Integer
+      REQUEST: String
+      PAGE: Integer
+      PROT_READ: Integer
+      PROT_WRITE: Integer
+      PROT_EXEC: Integer
+      MAP_PRIVATE_ANONYMOUS: Integer
+      MAP_FAILED: Integer
+      TOTALS: Regexp
+
+      @request: request
+      @files: String
+      @collecting: bool
+      @dumps: Integer
+      @total: Integer
+
+      # The environment (ENV, or a Hash in its place).
+      interface _Env
+        def []: (String name) -> String?
+      end
+
+      def self.open: (?env: _Env, ?platform: String, ?cpu: String, ?request: request?) -> Callgrind?
+
+      # Makes a client request, with REQUEST in memory of its own: or nil.
+      def self.request: (?mmap: _Function, ?mprotect: _Function) -> request?
+
+      def initialize: (request request, String files) -> void
+
+      def read: () -> Integer
+
+      private
+
+      # What Callgrind collected since it last wrote it.
+      def dumped: () -> Integer
+    end
+
     # macOS: proc_pid_rusage(RUSAGE_INFO_V4), the process's instructions
     # and resident memory.
     class MacOS < Counter

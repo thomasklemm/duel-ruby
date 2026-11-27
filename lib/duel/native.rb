@@ -32,10 +32,11 @@ module Duel
 
     # Instructions retired in user space, from the CPU's counters.
     class Counter
-      # The best counter here: the benchmark thread's (Linux's, or
-      # macOS's), the process's (macOS's, where the thread's counts
-      # nothing: in a virtual machine, say), or nil.
-      def self.open(fiddle: FIDDLE) = (Linux.open || MacOSThread.open || MacOS.open if fiddle)
+      # The best counter here: Callgrind's, in a worker it runs (see
+      # Callgrind), the benchmark thread's (Linux's, or macOS's), the
+      # process's (macOS's, where the thread's counts nothing: in a
+      # virtual machine, say), or nil.
+      def self.open(fiddle: FIDDLE) = (Callgrind.open || Linux.open || MacOSThread.open || MacOS.open if fiddle)
 
       # "thread" or "process": whose instructions it counts.
       attr_reader :scope
@@ -76,6 +77,92 @@ module Duel
       end
 
       def read = @io.pread(UINT64, 0).unpack1("Q")
+    end
+
+    # The instructions Valgrind's Callgrind runs, in a worker started
+    # under it (--callgrind: see WorkerProcess::CALLGRIND), on Linux on
+    # x86-64: where a virtual machine, a CI runner say, has no counters.
+    # They're the whole process's, and steadier still than the CPU's.
+    # The worker starts with nothing instrumented or collected, so it
+    # loads as fast as Valgrind lets it. Each read turns collecting on,
+    # or off, with what Callgrind collected since written to the next of
+    # its files (DUEL_CALLGRIND, numbered), whose total it adds.
+    class Callgrind < Counter
+      # Valgrind's client requests (valgrind.h and callgrind.h).
+      RUNNING_ON_VALGRIND = 0x1001
+      DUMP_STATS = 0x43540000
+      TOGGLE_COLLECT = 0x43540002
+      START_INSTRUMENTATION = 0x43540004
+      # A function that makes one, given its arguments' address, as
+      # valgrind.h's macro for x86-64 does: the address in rax, 0 in rdx,
+      # the rotations of rdi (to where it was) that Valgrind looks for,
+      # and what rdx holds then. Outside Valgrind, it returns 0.
+      REQUEST = [0x48, 0x89, 0xf8, 0x31, 0xd2, 0x48, 0xc1, 0xc7, 0x03, 0x48, 0xc1, 0xc7, 0x0d, 0x48, 0xc1, 0xc7, 0x3d,
+        0x48, 0xc1, 0xc7, 0x33, 0x48, 0x87, 0xdb, 0x48, 0x89, 0xd0, 0xc3].pack("C*").freeze
+      PAGE = 4096
+      PROT_READ = 1
+      PROT_WRITE = 2
+      PROT_EXEC = 4
+      MAP_PRIVATE_ANONYMOUS = 0x22
+      MAP_FAILED = -1
+      TOTALS = /^totals: (\d+)/
+
+      def self.open(env: ENV, platform: Platform::OS, cpu: Platform::CPU, request: nil)
+        files = env["DUEL_CALLGRIND"]
+        return unless files && platform.include?("linux") && cpu == "x86_64"
+
+        request ||= self.request
+        return if request.nil? || request.call(RUNNING_ON_VALGRIND).zero?
+
+        request.call(START_INSTRUMENTATION)
+        new(request, files)
+      rescue Fiddle::DLError # no such function
+        nil
+      end
+
+      # Makes a client request, given its number (and returns its result),
+      # with REQUEST in memory of its own: or nil, where none can be run.
+      def self.request(mmap: Native.function("mmap", %i[VOIDP SIZE_T INT INT INT LONG], :LONG),
+        mprotect: Native.function("mprotect", %i[LONG SIZE_T INT], :INT))
+        page = mmap.call(nil, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE_ANONYMOUS, -1, 0)
+        return if page == MAP_FAILED
+
+        Fiddle::Pointer.new(page)[0, REQUEST.bytesize] = REQUEST
+        return unless mprotect.call(page, PAGE, PROT_READ | PROT_EXEC).zero?
+
+        function = Fiddle::Function.new(page, [Fiddle::TYPE_VOIDP], Fiddle::TYPE_LONG)
+        # (Each request's arguments, packed once: none is read but the number.)
+        args = Hash.new { |all, number| all[number] = [number, 0, 0, 0, 0, 0].pack("Q6").freeze }
+        ->(number) { function.call(args[number]) }
+      end
+
+      def initialize(request, files)
+        super("process")
+        @request = request
+        @files = files
+        @collecting = false
+        @dumps = 0
+        @total = 0
+      end
+
+      def read
+        @request.call(TOGGLE_COLLECT)
+        @collecting = !@collecting
+        @total += dumped unless @collecting
+        @total
+      end
+
+      private
+
+      # What Callgrind collected since it last wrote it, which it writes
+      # now, read from its file (removed, once read).
+      def dumped
+        @request.call(DUMP_STATS)
+        file = "#{@files}.#{@dumps += 1}"
+        count = Integer(File.read(file)[TOTALS, 1])
+        File.delete(file)
+        count
+      end
     end
 
     # macOS: proc_pid_rusage(RUSAGE_INFO_V4), the process's instructions

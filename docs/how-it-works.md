@@ -136,6 +136,18 @@ system lets Duel read them:
   machine, say), they're the whole process's.
 - Elsewhere, and on JRuby and TruffleRuby, there's no `instructions`
   metric, and CPU time judges alone.
+- With `--callgrind`, on CRuby on Linux on x86-64, they're Valgrind's:
+  every worker runs under its Callgrind, which counts the instructions
+  each sample runs, the whole process's, on the interpreter (it fails
+  where a JIT's on). That's where a runner has no counters to read, as
+  GitHub's don't. A sample is one run, as a count
+  doesn't depend on how busy the machine is, and each worker warms up
+  for ten samples first. Under Callgrind, CPU time is the simulator's,
+  so it sizes samples but doesn't judge: instructions do, and
+  allocations, as ever. Workers run several times slower there, so a
+  run takes longer, and it misses what only CPU time shows, such as
+  cache misses. Valgrind must be installed (`apt-get install
+  valgrind`).
 
 Where they're the thread's, Duel doesn't count instructions for a
 benchmark with threads of its own, as the count would leave out their

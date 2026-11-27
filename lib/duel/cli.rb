@@ -618,6 +618,8 @@ module Duel
         o.on("--ruby version-file|PATH", "Each version's Ruby: the one its version file names (.ruby-version, say), or a",
           "path (default: c.ruby, or this one)") { |v| settings.ruby = (v.tr("_", "-") == "version-file") ? :version_file : v }
         o.on("--force", "Compare even if nothing watched changed") { settings.force = true }
+        o.on("--callgrind", "Count instructions under Valgrind's Callgrind, and judge them rather than CPU time (CRuby,",
+          "Linux on x86-64): steadier, where the CPU's counters aren't, as on CI, but slower") { settings.callgrind = true }
         o.on("--config PATH", "Config file (default: .duel.rb)") { |v| settings.config_path = v }
         o.on("--markdown PATH", "Also write the report to PATH in Markdown, for a pull request comment (on GitHub",
           "Actions, it's added to the job's summary too)") { |v| @markdown = v }

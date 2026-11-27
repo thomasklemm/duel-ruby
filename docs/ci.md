@@ -711,6 +711,7 @@ Duel's Perf workflow (`.github/workflows/duel.yml`) takes these inputs:
 | `setup` | none | Shell commands that set up whatever else your tests need (packages, services), before Ruby is set up. |
 | `setup-after-ruby` | none | Shell commands that set up what needs Ruby first (on Windows, a package of Ruby's devkit, from `pacman`, say), before the bundle is installed. See [On Windows](#on-windows). With them, the bundle isn't cached. |
 | `report` | none | A name for the call's report and check (`yjit`, say), where your workflow calls Duel's more than once: see below. |
+| `callgrind` | `false` | Whether to count instructions under Valgrind's Callgrind, which the job installs, and judge them rather than CPU time (`duel --callgrind`, on a Linux runner): see [How it works](how-it-works.md#what-duel-measures). |
 
 It takes nothing that `.duel.rb` says, which Duel reads as it runs. It
 says what Duel said, as its outputs, for Duel's push workflow and for
@@ -759,6 +760,11 @@ jobs:
     with:
       report: interpreter
 ```
+
+GitHub's runners have no instruction counters of their own, so to
+judge instructions too, call it with `callgrind: true` as well, beside
+YJIT's call, say, with `report: instructions` and no `jit`: Callgrind
+counts the interpreter's. Its job takes some twice as long.
 
 Each call is a check of its own (`yjit / Duel (yjit)`), and the Perf
 comment workflow comments with every call's report, as one comment,
